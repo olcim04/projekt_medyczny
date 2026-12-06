@@ -178,13 +178,15 @@ z widocznej karty badania, która ma fokus.
 | `esp32/arcade` | `up`, `0` | Środek suwaka lub środkowa odpowiedź. Mapowanie `up` wymaga potwierdzenia na ESP |
 | `esp32/arcade` | `zatwierdz`, `2` | Aktywny przycisk START lub DALEJ |
 | `esp32/arcade` | `bateria: 3456` | Ostatnia odebrana wartość w statusie, bez przypisanej jednostki |
-| `esp32/arcade` | `START`, `STOP`, `stop` | Odrębne komunikaty widoczne w konsoli diagnostycznej |
+| `esp32/arcade` | `STOP`, `stop` | Wstrzymuje lub wznawia bieżące badanie |
+| `esp32/arcade` | `START` | Podczas badania działa jak **WRÓĆ**, podczas pauzy wznawia badanie |
 | `rpi/broadcast` | `START`, `STOP` | Ręczna publikacja z aplikacji w trybie diagnostycznym |
 | `test/joystick` | Dotychczasowe wartości liczbowe lub JSON | Opcjonalna subskrypcja dla starszego nadawcy |
 
 Moduł obsługuje też JSON, np. `{"value": -1}` lub `{"direction": "right"}`.
 Dla kierunków i prefiksu baterii wielkość liter jest dowolna. W konfiguracji
-`controlMessages` pisownia rozróżnia `START`, `STOP` i `stop`.
+domyślnej `STOP` i `stop` mają to samo działanie. Podczas pauzy można użyć
+`START`, `STOP` lub ekranowego przycisku **WRÓĆ DO TESTU**.
 Włącz zgodność przez `subscribeLegacy: true` w `DEFAULT_CONFIG` wspólnego
 modułu. W tym samym miejscu ustawisz port, temat, `directionMap` oraz
 `confirmQuietPeriod` (domyślnie 500 ms ciszy między zatwierdzeniami MQTT).
@@ -249,29 +251,32 @@ python3 -m venv .venv-esp32
 Opcje `--host`, `--port`, `--topic` zmieniają domyślne
 `10.42.0.1:1883` i `esp32/arcade`. Przełącznik `--listen` pokazuje
 wiadomości z `rpi/broadcast`. Każde uruchomienie używa osobnego ID MQTT.
-Menu 1–4 wysyła kierunki i zatwierdzenie. Pozycja 5 wysyła baterię, 6 i 7
-testują komunikaty diagnostyczne, a 0 kończy program.
+Menu 1–4 wysyła kierunki i zatwierdzenie. Pozycja 5 wysyła baterię, pozycje
+6 i 7 wysyłają `START` i `STOP`, a pozycja 0 kończy program.
 
 Otwórz badanie dla pacjenta testowego. Na jednym komputerze użyj
 `--delay 3`, wybierz pozycję w menu i wróć do karty badania przed publikacją.
 Jeśli symulator działa na osobnym urządzeniu, pozostaw kartę badania
 aktywną na komputerze pacjenta.
 
-1. **Kolory.** Pozycja 4 uruchamia badanie. Sprawdź pozycje 1 i 2 (krok 5),
-   pozycję 3 (środek 50), a następnie przejdź rozgrzewkę i 18 prób. Podczas
-   pauzy kierunki i zatwierdzenie nie zmieniają stanu.
+1. **Kolory.** Pozycja 4 uruchamia badanie i zatwierdza dopasowanie. Pozycje
+   1 i 2 zmieniają odcień lewego kwadratu o 1°, a pozycja 3 przywraca środek
+   zakresu bieżącej próby. Sprawdź, czy prawy kwadrat zachowuje kolor przez
+   całą próbę. Przejdź rozgrzewkę i 18 prób, sprawdzając blokadę podczas pauzy.
 2. **Twarze.** Pozycja 4 przechodzi przez instrukcję. Podczas trzysekundowej
    prezentacji wyślij kierunek i zatwierdzenie. Opcje pojawią się po pełnym
    czasie. Kolejne zatwierdzenie wymaga wcześniejszego wyboru. Sprawdź
    przejęcie wyboru wskazanego myszą, powrót na środek oraz wyczyszczenie
    wyboru przy nowej próbie. Sprawdź rozgrzewkę i 30 właściwych prób.
 3. **Ishihara.** Pozycja 4 przechodzi przez instrukcję. Na planszy sprawdź
-   blokadę przed wyborem, użyj pozycji 1–3, a potem zatwierdź pozycją 4.
-   Sprawdź blokadę podczas pauzy i po przejściu do nowej planszy.
-4. W każdym badaniu pozycja 5 aktualizuje tylko status baterii. Pozycje 6/7
-   nie przesuwają testu. Sprawdź też drugą kartę z innym badaniem oraz
-   serię szybkich kierunków. Zakończ badanie przyciskiem interfejsu i
-   sprawdź zapis wyniku oraz eksport z panelu pacjenta.
+   blokadę przed wyborem. Pozycje 1 i 2 przesuwają wybór o jedną z pięciu
+   odpowiedzi, pozycja 3 wybiera środkową, a pozycja 4 zatwierdza. Sprawdź
+   blokadę podczas pauzy i po przejściu do nowej planszy.
+4. W każdym badaniu pozycja 5 aktualizuje tylko status baterii. Wyślij 7 w
+   trakcie próby i sprawdź, czy licznik i sterowanie są wstrzymane. Sprawdź
+   wznowienie za pomocą 6 i 7 oraz powrót do panelu po wysłaniu 6 podczas
+   badania i zaakceptowaniu potwierdzenia. Po pełnym przebiegu sprawdź zapis
+   wyniku oraz eksport z panelu pacjenta.
 
 ### Test bez symulatora i diagnostyka
 
@@ -281,6 +286,8 @@ W osobnych terminalach. Na Raspberry Pi możesz używać również `127.0.0.1`.
 mosquitto_sub -h 10.42.0.1 -p 1883 -t esp32/arcade -t rpi/broadcast -v
 mosquitto_pub -h 10.42.0.1 -p 1883 -t esp32/arcade -m left
 mosquitto_pub -h 10.42.0.1 -p 1883 -t esp32/arcade -m zatwierdz
+mosquitto_pub -h 10.42.0.1 -p 1883 -t esp32/arcade -m STOP
+mosquitto_pub -h 10.42.0.1 -p 1883 -t esp32/arcade -m START
 mosquitto_pub -h 10.42.0.1 -p 1883 -t esp32/arcade -m 'bateria: 3456'
 ```
 
@@ -321,7 +328,7 @@ z katalogu projektu za pomocą `node --test tests/mqtt_joystick.test.cjs`.
   znaczenie `up` oraz zachowanie przy trzymaniu zatwierdzenia. Sprawdź
   też, czy firmware używa flagi retained.
 - Zapisz przykładowe wiadomości baterii, ich częstotliwość i jednostkę.
-  Sprawdź kierunek i znaczenie `START`, `STOP` oraz `stop` przed
-  włączeniem ich do pracy z pacjentem.
+  Sprawdź działanie `START` i `STOP` po rozpoczęciu badania oraz podczas
+  pauzy.
 - Na każdym modelu Pi potwierdź tryb AP, DHCP, dostęp offline do aplikacji,
   autostart, restart hotspotu, izolację portów, zapis badania i eksport.

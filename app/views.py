@@ -21,20 +21,21 @@ _FACE_TEST_EXTRA_IMAGES = {
 }
 
 
+# Rows follow plate filenames 00–12. The first entry is the correct answer.
 _ISHIHARA_ANSWERS = (
-    ('Dwanaście', 'Siedem', 'Dwadzieścia'),
-    ('Siedemdziesiąt cztery', 'Dwadzieścia jeden', 'Siedemdziesiąt jeden'),
-    ('Sześć', 'Osiem', 'Dziewięć'),
-    ('Szesnaście', 'Siedemdziesiąt osiem', 'Dwadzieścia sześć'),
-    ('Dwa', 'Siedem', 'Dziewięć'),
-    ('Dwadzieścia dziewięć', 'Siedemdziesiąt', 'Siedemdziesiąt dziewięć'),
-    ('Siedem', 'Dwa', 'Jeden'),
-    ('Czterdzieści pięć', 'Dwanaście', 'Siedemdziesiąt sześć'),
-    ('Pięć', 'Dwa', 'Trzy'),
-    ('Dziewięćdziesiąt siedem', 'Dziewięćdziesiąt jeden', 'Osiemdziesiąt siedem'),
-    ('Osiem', 'Trzy', 'Sześć'),
-    ('Czterdzieści dwa', 'Cztery', 'Dwa'),
-    ('Trzy', 'Dziewięć', 'Osiem'),
+    ('12', '17', '20', '21', '72'),
+    ('74', '21', '71', '24', '47'),
+    ('6', '8', '9', '5', '3'),
+    ('16', '78', '26', '19', '76'),
+    ('2', '7', '9', '5', '3'),
+    ('29', '70', '79', '28', '92'),
+    ('7', '2', '1', '4', '9'),
+    ('45', '12', '76', '46', '54'),
+    ('5', '2', '3', '6', '8'),
+    ('97', '91', '87', '79', '67'),
+    ('8', '3', '6', '9', '5'),
+    ('42', '24', '47', '12', '43'),
+    ('3', '9', '8', '5', '2'),
 )
 _ISHIHARA_TRIAL_COUNT = len(_ISHIHARA_ANSWERS) - 1
 

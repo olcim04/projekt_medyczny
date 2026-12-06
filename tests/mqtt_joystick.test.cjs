@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const templates = path.join(__dirname, '..', 'app', 'templates');
 const mqttSource = fs.readFileSync(path.join(templates, 'static/js/mqtt-joystick.js'), 'utf8');
+const ishiharaKey = ['12', '74', '6', '16', '2', '29', '7', '45', '5', '97', '8', '42', '3'];
 
 class Element extends EventTarget {
     constructor(textContent = '') {
@@ -84,7 +85,7 @@ function environment(config = {}, filename) {
         if (!elements.has(id)) elements.set(id, new Element());
         return elements.get(id);
     };
-    const answerButtons = [new Element(), new Element(), new Element()];
+    const answerButtons = [];
     document.querySelectorAll = () => answerButtons;
 
     const window = new EventTarget();
@@ -100,6 +101,7 @@ function environment(config = {}, filename) {
     const context = vm.createContext({
         window, document, URLSearchParams, setTimeout, clearTimeout: window.clearTimeout,
         setInterval() {}, performance: { now: () => now }, sessionStorage: window.sessionStorage,
+        confirm: () => true,
         console: { info() {}, warn() {}, debug() {}, log() {} },
     });
     const run = script => vm.runInContext(script, context);
@@ -109,6 +111,9 @@ function environment(config = {}, filename) {
         const html = fs.readFileSync(path.join(templates, filename), 'utf8');
         // Use the actual DOM states and inline button callbacks from the template.
         const markup = html.slice(0, html.indexOf('<script'));
+        for (const _ of markup.matchAll(/<button\b[^>]*\bclass="ishihara-answer"[^>]*>/g)) {
+            answerButtons.push(new Element());
+        }
         for (const match of markup.matchAll(/<\w+\b([^>]*\bid="([^"]+)"[^>]*)>([^<]*)/g)) {
             const [, attributes, id, label] = match;
             const element = document.getElementById(id);
@@ -116,9 +121,14 @@ function environment(config = {}, filename) {
             element.disabled = /\sdisabled\b/.test(attributes);
             element.hidden = /\shidden\b/.test(attributes);
             element.value = /\svalue="([^"]*)"/.exec(attributes)?.[1];
+            for (const attribute of ['min', 'max', 'step']) {
+                element[attribute] = new RegExp('\\s' + attribute + '="([^"]*)"').exec(attributes)?.[1];
+            }
             element.style.display = /display:\s*([^;"]+)/.exec(attributes)?.[1];
-            const callback = /onclick="([^"]+)"/.exec(attributes)?.[1];
-            if (callback) element.addEventListener('click', () => run(callback));
+            for (const event of ['click', 'input', 'change']) {
+                const callback = new RegExp('\\son' + event + '="([^"]+)"').exec(attributes)?.[1];
+                if (callback) element.addEventListener(event, () => run(callback));
+            }
         }
         const faceImages = ['a.png', 'b.png', 'c.png'];
         const writeFixture = (id, value) => { document.getElementById(id).textContent = JSON.stringify(value); };
@@ -129,7 +139,10 @@ function environment(config = {}, filename) {
             images: faceImages,
         })));
         writeFixture('face-test-warmup-trials', [faceImages]);
-        writeFixture('ishihara-answers', Array.from({ length: 13 }, () => ['12', '17', '8']));
+        writeFixture('ishihara-answers', ishiharaKey.map(correct => {
+            const alternatives = correct.length === 1 ? ['1', '2', '3', '4', '5'] : ['10', '11', '12', '13', '14'];
+            return [correct, ...alternatives.filter(value => value !== correct).slice(0, 4)];
+        }));
         writeFixture('ishihara-patient', 42);
         run(/<script>([\s\S]*?)<\/script>/.exec(html)[1].replace(/{%[^%]*%}/g, '/fixture/'));
         if (filename !== 'ishihara.html') run('Setup()');
@@ -250,7 +263,8 @@ test('one MQTT client retries failures, resubscribes and disconnects across page
 test('controller status, telemetry, diagnostics, duplicate confirmations and tab focus', () => {
     const actions = [];
     const env = environment({ diagnostic: true, directionMap: { up: 1 }, controlMessages: { stop: 'other-stop' } });
-    const controller = env.window.MQTTJoystick.init({}, value => actions.push(value));
+    const commands = [];
+    const controller = env.window.MQTTJoystick.init({ onControl: command => commands.push(command) }, value => actions.push(value));
     const client = env.clients[0];
     assert.match(env.status.textContent, /Brak połączenia/);
     assert.equal(controller.publishCommand('START'), false);
@@ -263,7 +277,14 @@ test('controller status, telemetry, diagnostics, duplicate confirmations and tab
     client.publish(' BaTeRiA: 3456 ');
     assert.match(env.status.textContent, /Odebrano.*Bateria: 3456/);
 
-    ['START', 'STOP', 'stop'].forEach(command => client.publish(command));
+    client.publish('stop');
+    client.publish('STOP', { retained: true });
+    client.publish('START', { destinationName: 'rpi/broadcast' });
+    client.publish('STOP', { duplicate: true });
+    assert.deepEqual(commands, []);
+    client.publish('START');
+    client.publish('STOP');
+    assert.deepEqual(commands, ['START', 'STOP']);
     client.publish('right', { destinationName: 'rpi/broadcast' });
     client.publish('right', { destinationName: 'test/joystick' });
     assert.deepEqual(actions, []);
@@ -274,10 +295,13 @@ test('controller status, telemetry, diagnostics, duplicate confirmations and tab
 
     env.document.focused = false;
     client.publish('left');
+    client.publish('STOP');
     env.document.focused = true;
     env.document.visibilityState = 'hidden';
     client.publish('right');
+    client.publish('START');
     env.document.visibilityState = 'visible';
+    assert.deepEqual(commands, ['START', 'STOP']);
     client.publish('up');
     client.publish('zatwierdz', { duplicate: true });
     env.tick(501);
@@ -292,15 +316,61 @@ test('controller status, telemetry, diagnostics, duplicate confirmations and tab
     assert.match(env.status.textContent, /Brak połączenia.*Oczekiwanie.*3456/);
 });
 
-test('color test gates pause and instructions and completes 18 trials with the existing calculation', () => {
+test('START and STOP resume any paused test, and START uses the Back confirmation while running', () => {
+    const cases = [
+        ['test.html', 1, env => env.element('pauseOverlay').style.display === 'flex'],
+        ['test2.html', 2, env => env.element('pauseOverlay').style.display === 'flex'],
+        ['ishihara.html', 2, env => env.element('ishihara-pause-dialog').open === true],
+    ];
+
+    for (const [filename, confirmationsToStart, isPaused] of cases) {
+        const env = environment({}, filename);
+        const client = env.clients[0];
+        client.publish('START');
+        client.publish('STOP');
+        assert.equal(env.window.location.href, undefined, filename);
+        assert.equal(isPaused(env), false, filename);
+        for (let step = 0; step < confirmationsToStart; step++) {
+            client.publish('zatwierdz');
+            env.tick(501);
+        }
+        for (const resumeCommand of ['START', 'STOP']) {
+            client.publish('STOP');
+            assert.equal(isPaused(env), true, filename);
+            client.publish(resumeCommand);
+            assert.equal(isPaused(env), false, filename);
+            assert.equal(env.window.location.href, undefined, filename);
+        }
+        env.run('confirm = () => false');
+        client.publish('START');
+        assert.equal(env.window.location.href, undefined, filename);
+        env.run('confirm = () => true');
+        client.publish('START');
+        assert.equal(env.window.location.href, '/fixture/', filename);
+        assert.equal(env.savedResults.has('wyniki'), false, filename);
+    }
+});
+
+test('Hue matches the left square to a fixed reference for all 18 trials and saves signed errors', () => {
     const env = environment({}, 'test.html');
     const client = env.clients[0];
     const send = value => { client.publish(value); env.tick(501); };
     const picker = env.element('picker');
+    const press = key => env.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+    const chooseHue = (hue, event = 'input') => {
+        picker.value = String(hue);
+        picker.dispatchEvent(new Event(event));
+    };
+    const hsl = hue => `hsl(${hue},100%,50%)`;
+    const assertPair = (min, max, start, target) => {
+        assert.deepEqual([picker.min, picker.max, picker.step, picker.value], [min, max, 1, start].map(String));
+        assert.equal(env.element('sqr2').style.backgroundColor, hsl(start));
+        assert.equal(env.element('sqr1').style.backgroundColor, hsl(target));
+    };
     assert.equal(env.window.__mqttJoystick.publishCommand('START'), false);
 
     send('right');
-    assert.equal(picker.value, '50');
+    assert.equal(picker.value, '170');
     env.element('paz').click();
     send('zatwierdz');
     assert.equal(env.run('stage'), 0);
@@ -308,32 +378,94 @@ test('color test gates pause and instructions and completes 18 trials with the e
     client.publish('zatwierdz');
     client.publish('zatwierdz');
     assert.equal(env.run('stage'), 1);
+    assertPair(0, 120, 60, 90);
+
     env.tick(501);
     client.publish('right');
     client.publish('right');
-    assert.equal(picker.value, '60');
+    assertPair(0, 120, 62, 90);
     client.publish('left');
-    assert.equal(picker.value, '55');
+    assertPair(0, 120, 61, 90);
     send('up');
-    assert.equal(picker.value, '50');
-    const press = key => env.document.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key }));
+    assertPair(0, 120, 60, 90);
     press('ArrowLeft');
-    assert.equal(picker.value, '45');
+    assertPair(0, 120, 59, 90);
     press('ArrowDown');
-    assert.equal(picker.value, '50');
+    assertPair(0, 120, 60, 90);
+    chooseHue(0);
+    send('left');
+    assertPair(0, 120, 0, 90);
+    chooseHue(120, 'change');
+    send('right');
+    assertPair(0, 120, 120, 90);
 
-    for (let stage = 1; stage <= 4; stage++) send('zatwierdz');
+    send('zatwierdz');
+    assertPair(180, 300, 240, 200);
+    send('zatwierdz');
+    assertPair(240, 360, 300, 340);
+    chooseHue(360);
+    send('right');
+    assertPair(240, 360, 360, 340);
+    send('zatwierdz');
+    send('right');
+    assertPair(240, 360, 360, 340);
+
+    // Keep the shuffled centers and control the offset sign and magnitude.
+    env.run('Math.random = () => (stage % 2 === 0 ? 0.75 : 0.25)');
+    send('zatwierdz');
+    env.run('Czas()');
+    send('STOP');
+    assert.equal(env.element('pauseOverlay').style.display, 'flex');
+    assert.equal(picker.disabled, true);
+    send('right');
+    send('zatwierdz');
+    env.run('Czas()');
+    assert.equal(env.run('stage'), 5);
+    assert.equal(env.element('timer').textContent, '00:00:01');
+    send('START');
+    assert.equal(picker.disabled, false);
+
+    const centers = [];
+    const errors = [];
+    const groups = [[], [], []];
     for (let trial = 0; trial < 18; trial++) {
-        picker.value = env.run('String(R)');
-        env.run('Match()');
+        const center = Number(picker.value);
+        const target = center + (trial % 2 === 0 ? 25 : -17);
+        const group = center < 60 || center >= 300 ? 0 : center < 180 ? 1 : 2;
+        assertPair(center - 30, center + 30, center, target);
+        centers.push(center);
+        // Keep the initial hue on the first attempt, match exactly on the second,
+        // and make signed errors on the remaining attempts.
+        const chosen = trial === 0 ? center : trial === 1 ? target : target + [-3, 2, 4][group];
+        if (trial > 0) chooseHue(chosen);
+        assertPair(center - 30, center + 30, chosen, target);
+        errors.push(chosen - target);
+        groups[group].push(chosen - target);
         send('zatwierdz');
     }
+    assert.deepEqual(centers.sort((a, b) => a - b),
+        [31, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300, 310, 320, 329]);
+    assert.deepEqual(groups.map(group => group.length), [6, 6, 6]);
     assert.equal(env.run('stage'), 23);
+    send('STOP');
+    send('START');
+    assert.equal(env.element('pauseOverlay').style.display, 'none');
+    assert.equal(env.window.location.href, undefined);
     send('zatwierdz');
     assert.equal(env.savedResults.has('wyniki'), false);
     env.element('dal').click();
-    assert.equal(JSON.parse(env.savedResults.get('Karta')).length, 18);
-    assert.equal(JSON.parse(env.savedResults.get('wyniki')).wynik_ogolny, 0);
+
+    const load = key => JSON.parse(env.savedResults.get(key));
+    assert.deepEqual(load('Karta'), errors);
+    assert.deepEqual(['WynR', 'WynG', 'WynB'].map(load), groups);
+    const [wynikR, wynikG, wynikB] = groups.map(group => group.reduce((sum, error) => sum + error, 0) / group.length);
+    assert.deepEqual(load('wyniki'), {
+        czas: '00:00:01',
+        wynik_r: wynikR,
+        wynik_g: wynikG,
+        wynik_b: wynikB,
+        wynik_ogolny: (wynikR + wynikG + wynikB) / 3,
+    });
 });
 
 test('face test preserves preview and pause, resets selection and scores all 30 trials', () => {
@@ -347,13 +479,16 @@ test('face test preserves preview and pause, resets selection and scores all 30 
     send('zatwierdz');
     assert.equal(env.run('choice'), 0);
 
-    env.element('paz').click();
+    client.publish('STOP');
+    assert.equal(env.element('pauseOverlay').style.display, 'flex');
     env.tick(5000);
+    client.publish('STOP', { duplicate: true });
     assert.equal(env.run('showingFace'), true);
     send('up');
     send('zatwierdz');
     assert.equal(env.run('choice'), 0);
-    env.run('resumeTest()');
+    client.publish('STOP');
+    assert.equal(env.element('pauseOverlay').style.display, 'none');
     env.tick(1496);
     assert.equal(env.run('showingFace'), true);
     env.tick(1);
@@ -386,10 +521,20 @@ test('face test preserves preview and pause, resets selection and scores all 30 
     assert.equal(JSON.parse(env.savedResults.get('wyniki')).wynik_ogolny, 30);
 });
 
-test('Ishihara requires a chosen answer and respects pause, warmup, scoring and patient', () => {
+test('Ishihara navigates five answers and saves the score for the twelve scored plates', () => {
     const env = environment({}, 'ishihara.html');
     const client = env.clients[0];
     const send = value => { client.publish(value); env.tick(501); };
+    const buttons = env.answerButtons;
+    const selected = () => buttons.findIndex(button => button.attributes.get('aria-pressed') === 'true');
+    const choose = index => {
+        send('up');
+        for (let step = 0; step < Math.abs(index - 2); step++) {
+            send(index < 2 ? 'left' : 'right');
+        }
+        assert.equal(selected(), index);
+    };
+    assert.equal(buttons.length, 5);
     send('zatwierdz');
     send('zatwierdz');
     send('zatwierdz');
@@ -397,24 +542,67 @@ test('Ishihara requires a chosen answer and respects pause, warmup, scoring and 
     env.element('ishihara-pause').click();
     send('up');
     send('zatwierdz');
-    assert.equal(env.run('selectedAnswer'), null);
+    assert.equal(selected(), -1);
     env.element('ishihara-resume').click();
 
     send('up');
-    assert.equal(env.answerButtons[1].attributes.get('aria-pressed'), 'true');
+    assert.equal(selected(), 2);
+    send('left');
+    send('left');
+    send('left');
+    assert.equal(selected(), 0);
+    choose(4);
+    send('right');
+    assert.equal(selected(), 4);
+    choose(buttons.findIndex(button => button.textContent === ishiharaKey[0]));
     send('zatwierdz');
     send('zatwierdz');
+
+    env.tick(1000);
+    env.run('updateTimer()');
+    const timer = env.element('ishihara-timer');
+    assert.equal(timer.textContent, '00:00:01');
+    client.publish('{"command":"stop"}');
+    assert.equal(env.element('ishihara-pause-dialog').open, true);
+    env.tick(5000);
+    send('up');
+    send('zatwierdz');
+    env.run('updateTimer()');
+    assert.equal(timer.textContent, '00:00:01');
+    assert.equal(selected(), -1);
     assert.equal(env.run('roundIndex'), 1);
+    client.publish('START');
+    assert.equal(env.element('ishihara-pause-dialog').open, false);
+    env.tick(1000);
+    env.run('updateTimer()');
+    assert.equal(timer.textContent, '00:00:02');
+
+    const next = env.element('ishihara-next');
+    const image = env.element('ishihara-plate');
+    const tested = new Set();
     for (let trial = 1; trial < 13; trial++) {
         send('zatwierdz');
         assert.equal(env.run('roundIndex'), trial);
-        const index = env.answerButtons.findIndex(button => button.textContent === '12');
-        send(['left', 'up', 'right'][index]);
+        assert.equal(selected(), -1);
+        assert.equal(next.disabled, true);
+        const plate = Number(/Ishihara_(\d{2})\.jpg$/.exec(image.src)[1]);
+        tested.add(plate);
+        const correct = ishiharaKey[plate];
+        const labels = buttons.map(button => button.textContent);
+        assert.equal(new Set(labels).size, 5);
+        assert.ok(labels.every(label => /^\d+$/.test(label) && label.length === correct.length));
+        const correctIndex = labels.indexOf(correct);
+        assert.notEqual(correctIndex, -1);
+        choose(trial === 1 ? (correctIndex + 1) % buttons.length : correctIndex);
         send('zatwierdz');
     }
+    assert.equal(tested.size, 12);
+    assert.equal(tested.has(0), false);
     send('zatwierdz');
     assert.equal(env.savedResults.has('wyniki'), false);
-    env.element('ishihara-next').click();
+    next.click();
     const result = JSON.parse(env.savedResults.get('wyniki'));
-    assert.deepEqual([result.test_type, result.pacjent_id, result.wynik_ogolny], ['ishihara', 42, 12]);
+    assert.equal(result.test_type, 'ishihara');
+    assert.equal(result.pacjent_id, 42);
+    assert.equal(result.wynik_ogolny, 11);
 });

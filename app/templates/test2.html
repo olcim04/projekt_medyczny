@@ -70,7 +70,14 @@
 
 const FACE_IMAGE_BASE = "{% static 'testimg/' %}";
 function setupJoystickForFaceTest() {
-    window.__faceJoystickController = window.MQTTJoystick?.init({ simulateKeyboard: false }, value => {
+    const onControl = command => {
+        if (paused) resumeTest();
+        else if (stage > 0 && stage < 34) {
+            if (command === 'STOP') stopTest();
+            else Powrot();
+        }
+    };
+    window.__faceJoystickController = window.MQTTJoystick?.init({ simulateKeyboard: false, onControl }, value => {
         if (paused || stage >= 34) return;
 
         if (value === 2) {

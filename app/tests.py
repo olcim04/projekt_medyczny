@@ -6,6 +6,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from django.contrib.auth.models import User
+from django.contrib.staticfiles import finders
 from django.core.management import call_command
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
@@ -154,10 +155,10 @@ class SaveResultsTests(TestCase):
             reverse('zapisz_wyniki'),
             data=json.dumps({
                 'czas': '00:01:30',
-                'wynik_r': 12.5,
-                'wynik_g': 18.0,
-                'wynik_b': 22.0,
-                'wynik_ogolny': 17.5,
+                'wynik_r': -12.5,
+                'wynik_g': 0,
+                'wynik_b': 8.0,
+                'wynik_ogolny': -1.5,
             }),
             content_type='application/json',
         )
@@ -169,6 +170,48 @@ class SaveResultsTests(TestCase):
         self.assertEqual(examination.id_wykonujacego_id, self.profile.pk)
         self.assertEqual(examination.test_type, 'kolory')
         self.assertIsNone(examination.wyniki_json)
+        self.assertEqual(examination.wynik_r, -12.5)
+        self.assertEqual(examination.wynik_g, 0)
+        self.assertEqual(examination.wynik_b, 8)
+        self.assertEqual(examination.wynik_ogolny, -1.5)
+
+    def test_ishihara_page_uses_verified_numbers_and_white_background_assets(self):
+        response = self.client.get(reverse('test_ishihara'))
+        self.assertEqual(response.status_code, 200)
+        answers = response.context['ishihara_answers']
+        expected = ('12', '74', '6', '16', '2', '29', '7', '45', '5', '97', '8', '42', '3')
+        self.assertEqual(tuple(choices[0] for choices in answers), expected)
+        self.assertContains(response, 'class="ishihara-answer"', count=5)
+        for index, choices in enumerate(answers):
+            with self.subTest(plate=index):
+                self.assertEqual(len(choices), 5)
+                self.assertEqual(len(set(choices)), 5)
+                for choice in choices:
+                    self.assertRegex(choice, rf'^[0-9]{{{len(expected[index])}}}$')
+                self.assertTrue(finders.find(f'testimg/Ishihara/Ishihara_{index:02}.jpg'))
+
+    def test_saves_and_retrieves_ishihara_result_for_patient(self):
+        response = self.client.post(
+            reverse('zapisz_wyniki'),
+            data=json.dumps({
+                'test_type': 'ishihara',
+                'pacjent_id': self.patient.pk,
+                'wynik_ogolny': 12,
+                'czas': '00:01:05',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        examination = Badanie.objects.get()
+        self.assertEqual(examination.test_type, 'ishihara')
+        self.assertEqual(examination.id_pacjenta_id, self.patient.pk)
+        self.assertEqual(examination.wynik_ogolny, 12)
+
+        response = self.client.get(reverse('get_pacjent_data', args=[self.patient.pk]))
+        self.assertEqual(response.status_code, 200)
+        saved = response.json()['ostatnie_badanie_ishihara']
+        self.assertEqual(saved['wynik_ogolny'], '12.00')
+        self.assertEqual(saved['czas_trwania'], '00:01:05')
 
     def test_saves_face_results_as_json(self):
         response = self.client.post(

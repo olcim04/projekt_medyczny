@@ -69,7 +69,7 @@ def main():
             return 1
 
         print("1 – left | 2 – right | 3 – up | 4 – zatwierdz | 5 – bateria")
-        print("6 – START (diagnostyka) | 7 – STOP (diagnostyka) | 0 – wyjście")
+        print("6 – START (powrót/wznów) | 7 – STOP (pauza/wznów) | 0 – wyjście")
         while True:
             choice = input("Wybór: ").strip()
             if choice == "0":
