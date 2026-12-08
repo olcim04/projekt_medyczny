@@ -101,10 +101,10 @@
                     <div id="pending_results_message" style="display:none; margin-bottom: 10px; font-weight: bold; color: #333;"></div>
                     <!-- Kolorowy test -->
                     <div id="color_results">
-                        <div id="red">Czerwony: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_r|default:0 }}{% else %}Brak wyników{% endif %}<br><br></div>
-                        <div id="green">Zielony: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_g|default:0 }}{% else %}Brak wyników{% endif %}<br><br></div>
-                        <div id="blue">Niebieski: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_b|default:0 }}{% else %}Brak wyników{% endif %}<br><br></div>
-                        <div id="average">Średnia całkowita: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_ogolny|default:0 }}{% else %}Brak wyników{% endif %}<br><br></div>
+                        <div id="red">Czerwony: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_r|default:0|floatformat:"-2" }}{% else %}Brak wyników{% endif %}<br><br></div>
+                        <div id="green">Zielony: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_g|default:0|floatformat:"-2" }}{% else %}Brak wyników{% endif %}<br><br></div>
+                        <div id="blue">Niebieski: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_b|default:0|floatformat:"-2" }}{% else %}Brak wyników{% endif %}<br><br></div>
+                        <div id="average">Średnia całkowita: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.wynik_ogolny|default:0|floatformat:"-2" }}{% else %}Brak wyników{% endif %}<br><br></div>
                         <div id="time">Czas badania: {% if wyniki and wyniki.test_type != 'twarze' and wyniki.test_type != 'ishihara' %}{{ wyniki.czas_trwania|default:'00:00:00' }}{% else %}Brak wyników{% endif %}</div>
                     </div>
                     <!-- Test twarzy -->
@@ -260,6 +260,15 @@ function Wyb() {
         document.getElementById("iinlist").value = "0";
     }
 }
+const resultScoreFormat = new Intl.NumberFormat('pl-PL', {
+    maximumFractionDigits: 2
+});
+
+function formatResultScore(value) {
+    const score = value == null || value === '' ? NaN : Number(value);
+    return Number.isFinite(score) ? resultScoreFormat.format(score) : '-';
+}
+
 function getSelectedTestType() {
     var testSelect = document.getElementById('testyy');
     return testSelect?.selectedOptions[0]?.dataset.testType || null;
@@ -436,10 +445,10 @@ function loadPendingTestResults() {
         function showColor(w) {
             showResultContainersForTest('kolory');
             document.getElementById('test_kolorow').textContent = 'Wyniki zakończonego testu kolorów:';
-            document.getElementById('red').innerHTML = `Czerwony: ${w.wynik_r}<br><br>`;
-            document.getElementById('green').innerHTML = `Zielony: ${w.wynik_g}<br><br>`;
-            document.getElementById('blue').innerHTML = `Niebieski: ${w.wynik_b}<br><br>`;
-            document.getElementById('average').innerHTML = `Średnia całkowita: ${w.wynik_ogolny}<br><br>`;
+            document.getElementById('red').innerHTML = `Czerwony: ${formatResultScore(w.wynik_r)}<br><br>`;
+            document.getElementById('green').innerHTML = `Zielony: ${formatResultScore(w.wynik_g)}<br><br>`;
+            document.getElementById('blue').innerHTML = `Niebieski: ${formatResultScore(w.wynik_b)}<br><br>`;
+            document.getElementById('average').innerHTML = `Średnia całkowita: ${formatResultScore(w.wynik_ogolny)}<br><br>`;
             document.getElementById('time').innerHTML = `Czas badania: ${w.czas}`;
             if (document.getElementById('testyy').value === '0') {
                 document.getElementById('testyy').value = '{% url "test" %}';
@@ -448,10 +457,10 @@ function loadPendingTestResults() {
         function showFace(w) {
             showResultContainersForTest('twarze');
             document.getElementById('test_kolorow').textContent = 'Wyniki zakończonego testu twarzy:';
-            document.getElementById('face_overall').innerHTML = `Prawidłowe odpowiedzi: ${w.wynik_ogolny || '-'} /30<br><br>`;
-            document.getElementById('face_gender').innerHTML = `Mężczyźni: ${w.wynik_m || '-'} | Kobiety: ${w.wynik_k || '-'}<br><br>`;
-            document.getElementById('face_age').innerHTML = `Osoby młode: ${w.wynik_d || '-'} | Średni wiek: ${w.wynik_s || '-'} | Podeszły wiek: ${w.wynik_p || '-'}<br><br>`;
-            document.getElementById('face_stages').innerHTML = `Etap 1: ${w.wynik_1 || '-'} | Etap 2: ${w.wynik_2 || '-'} | Etap 3: ${w.wynik_3 || '-'} | Etap 4: ${w.wynik_4 || '-'} | Etap 5: ${w.wynik_5 || '-'}<br><br>`;
+            document.getElementById('face_overall').innerHTML = `Prawidłowe odpowiedzi: ${formatResultScore(w.wynik_ogolny)} /30<br><br>`;
+            document.getElementById('face_gender').innerHTML = `Mężczyźni: ${formatResultScore(w.wynik_m)} | Kobiety: ${formatResultScore(w.wynik_k)}<br><br>`;
+            document.getElementById('face_age').innerHTML = `Osoby młode: ${formatResultScore(w.wynik_d)} | Średni wiek: ${formatResultScore(w.wynik_s)} | Podeszły wiek: ${formatResultScore(w.wynik_p)}<br><br>`;
+            document.getElementById('face_stages').innerHTML = `Etap 1: ${formatResultScore(w.wynik_1)} | Etap 2: ${formatResultScore(w.wynik_2)} | Etap 3: ${formatResultScore(w.wynik_3)} | Etap 4: ${formatResultScore(w.wynik_4)} | Etap 5: ${formatResultScore(w.wynik_5)}<br><br>`;
             document.getElementById('face_time').innerHTML = `Czas badania: ${w.czas}`;
             if (document.getElementById('testyy').value === '0') {
                 document.getElementById('testyy').value = '{% url "test2" %}';
@@ -708,10 +717,10 @@ function wybierzPacjenta() {
                     if (selectedType === 'twarze') {
                         if (last && (last.test_type === 'twarze' || last.wyniki_json)) {
                             var w = last.wyniki_json || {};
-                            document.getElementById('face_overall').innerHTML = `Prawidłowe odpowiedzi: ${w.wynik_ogolny || last.wynik_ogolny || '-'} /30<br><br>`;
-                            document.getElementById('face_gender').innerHTML = `Mężczyźni: ${w.wynik_m || '-'} | Kobiety: ${w.wynik_k || '-'}<br><br>`;
-                            document.getElementById('face_age').innerHTML = `Osoby młode: ${w.wynik_d || '-'} | Średni wiek: ${w.wynik_s || '-'} | Podeszły wiek: ${w.wynik_p || '-'}<br><br>`;
-                            document.getElementById('face_stages').innerHTML = `Etap 1: ${w.wynik_1 || '-'} | Etap 2: ${w.wynik_2 || '-'} | Etap 3: ${w.wynik_3 || '-'} | Etap 4: ${w.wynik_4 || '-'} | Etap 5: ${w.wynik_5 || '-'}<br><br>`;
+                            document.getElementById('face_overall').innerHTML = `Prawidłowe odpowiedzi: ${formatResultScore(w.wynik_ogolny ?? last.wynik_ogolny)} /30<br><br>`;
+                            document.getElementById('face_gender').innerHTML = `Mężczyźni: ${formatResultScore(w.wynik_m)} | Kobiety: ${formatResultScore(w.wynik_k)}<br><br>`;
+                            document.getElementById('face_age').innerHTML = `Osoby młode: ${formatResultScore(w.wynik_d)} | Średni wiek: ${formatResultScore(w.wynik_s)} | Podeszły wiek: ${formatResultScore(w.wynik_p)}<br><br>`;
+                            document.getElementById('face_stages').innerHTML = `Etap 1: ${formatResultScore(w.wynik_1)} | Etap 2: ${formatResultScore(w.wynik_2)} | Etap 3: ${formatResultScore(w.wynik_3)} | Etap 4: ${formatResultScore(w.wynik_4)} | Etap 5: ${formatResultScore(w.wynik_5)}<br><br>`;
                             document.getElementById('face_time').innerHTML = `Czas badania: ${w.czas || last.czas_trwania || '-'} `;
                         } else {
                             document.getElementById('face_overall').innerHTML = `Prawidłowe odpowiedzi: -/30<br><br>`;
@@ -722,10 +731,10 @@ function wybierzPacjenta() {
                         }
                     } else {
                         if (last && last.test_type === 'kolory') {
-                            document.getElementById("red").innerHTML = `Czerwony: ${last.wynik_r}<br><br>`;
-                            document.getElementById("green").innerHTML = `Zielony: ${last.wynik_g}<br><br>`;
-                            document.getElementById("blue").innerHTML = `Niebieski: ${last.wynik_b}<br><br>`;
-                            document.getElementById("average").innerHTML = `Średnia całkowita: ${last.wynik_ogolny}<br><br>`;
+                            document.getElementById("red").innerHTML = `Czerwony: ${formatResultScore(last.wynik_r)}<br><br>`;
+                            document.getElementById("green").innerHTML = `Zielony: ${formatResultScore(last.wynik_g)}<br><br>`;
+                            document.getElementById("blue").innerHTML = `Niebieski: ${formatResultScore(last.wynik_b)}<br><br>`;
+                            document.getElementById("average").innerHTML = `Średnia całkowita: ${formatResultScore(last.wynik_ogolny)}<br><br>`;
                             document.getElementById("time").innerHTML = `Czas badania: ${last.czas_trwania}`;
                         } else {
                             document.getElementById("red").innerHTML = `Czerwony: Brak wyników<br><br>`;
