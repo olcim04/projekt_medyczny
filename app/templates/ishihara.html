@@ -73,13 +73,15 @@
 
     <main class="ishihara-main">
         <div id="intro">
-            <p>Ten test sprawdza, jak rozpoznajesz kolory. Wybierz podpis odpowiadający liczbie na planszy.</p>
+            <p>Ten test sprawdza, jak rozpoznajesz kolory. Wybierz liczbę widoczną na planszy.</p>
             <p>Naciśnij START, aby przejść do rozgrzewki.</p>
         </div>
         <section id="ishihara-round" aria-label="Plansza testowa" hidden>
             <p id="ishihara-warmup">Rozgrzewka</p>
-            <img id="ishihara-plate" src="{% static 'testimg/Ishihara/Ishihara_00.png' %}" alt="Plansza Ishihary">
+            <img id="ishihara-plate" src="{% static 'testimg/Ishihara/Ishihara_00.jpg' %}" alt="Plansza Ishihary">
             <div class="ishihara-answers" role="group" aria-label="Wybierz liczbę">
+                <button type="button" class="ishihara-answer" aria-pressed="false"></button>
+                <button type="button" class="ishihara-answer" aria-pressed="false"></button>
                 <button type="button" class="ishihara-answer" aria-pressed="false"></button>
                 <button type="button" class="ishihara-answer" aria-pressed="false"></button>
                 <button type="button" class="ishihara-answer" aria-pressed="false"></button>
@@ -104,7 +106,7 @@
         const answers = JSON.parse(document.getElementById('ishihara-answers').textContent);
         const patientId = JSON.parse(document.getElementById('ishihara-patient').textContent);
         const plates = answers.map((choices, index) => ({
-            image: 'Ishihara_' + String(index).padStart(2, '0') + '.png',
+            image: 'Ishihara_' + String(index).padStart(2, '0') + '.jpg',
             choices,
         }));
         const rounds = [plates[0], ...shuffle(plates.slice(1, 7)), ...shuffle(plates.slice(7))];
@@ -115,6 +117,7 @@
         const answerButtons = Array.from(document.querySelectorAll('.ishihara-answer'));
         const nextButton = document.getElementById('ishihara-next');
         const pauseButton = document.getElementById('ishihara-pause');
+        const backButton = document.getElementById('ishihara-back');
         const pauseDialog = document.getElementById('ishihara-pause-dialog');
         const timer = document.getElementById('ishihara-timer');
 
@@ -183,7 +186,7 @@
             }
 
             if (roundIndex === -1 && nextButton.textContent === 'START') {
-                intro.textContent = 'To jest rozgrzewka. Zaznacz podpis odpowiadający liczbie na planszy, a potem naciśnij DALEJ.';
+                intro.textContent = 'To jest rozgrzewka. Wybierz liczbę widoczną na planszy, a potem naciśnij DALEJ.';
                 nextButton.textContent = 'DALEJ';
                 return;
             }
@@ -229,21 +232,27 @@
                 startedAt = performance.now();
             }
         });
-        document.getElementById('ishihara-back').addEventListener('click', () => {
+        backButton.addEventListener('click', () => {
             if (confirm('Czy na pewno chcesz zakończyć test?')) {
                 window.location.href = infoUrl;
             }
         });
 
         setInterval(updateTimer, 250);
-        window.MQTTJoystick?.init({ simulateKeyboard: false }, value => {
+        const onControl = command => {
+            if (pauseDialog.open) pauseDialog.close();
+            else if (command === 'STOP') pauseButton.click();
+            else if (nextButton.textContent !== 'START' && roundIndex < rounds.length) backButton.click();
+        };
+        window.MQTTJoystick?.init({ simulateKeyboard: false, onControl }, value => {
             if (pauseDialog.open || roundIndex >= rounds.length) return;
             if (value === 2) {
                 nextButton.click();
             } else if (!roundSection.hidden) {
                 const current = answerButtons.indexOf(selectedAnswer);
-                const position = current < 0 ? 1 : current;
-                const next = value === 0 ? 1 : Math.max(0, Math.min(2, position + value));
+                const center = Math.floor(answerButtons.length / 2);
+                const position = current < 0 ? center : current;
+                const next = value === 0 ? center : Math.max(0, Math.min(answerButtons.length - 1, position + value));
                 answerButtons[next].click();
             }
         });

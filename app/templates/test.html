@@ -25,23 +25,23 @@
     <div id="main">
         <div id="test">
             <div id="squares">
-                <div id="sqr1"></div>
-                <div id="divider">
+                <div id="sqr2" aria-label="Kwadrat dopasowywany"></div>
+                <div id="divider" aria-hidden="true">
                     <h1 id="t1">0</h1>
                     <h1 id="t2">0</h1>
                 </div>
-                <div id="sqr2"></div>
+                <div id="sqr1" aria-label="Kwadrat referencyjny"></div>
             </div>
             <div id="slide">
-                <input oninput="Match()" onchange="Match()" type="range" min="10" max="90" value="50" class="slider" id="picker">
+                <input oninput="Match()" onchange="Match()" type="range" min="0" max="350" step="1" value="170" class="slider" id="picker" aria-label="Odcień lewego kwadratu">
             </div>
         </div>
         <div id="intro">
             <h1>
                 Ten test sprawdza, jak rozpoznajesz kolory.<br>Na ekranie są dwa kwadraty.<br>
-                Za pomocą suwaka zmień kolor prawego kwadratu,<br> żeby był taki sam jak kwadrat po lewej.<br>
+                Za pomocą suwaka dopasuj kolor lewego kwadratu do koloru kwadratu po prawej.<br>
                 Jeśli jesteś gotowy(-a), naciśnij przycisk START.<br>
-                W trybie testowym możesz też użyć klawiszy strzałek: lewo/prawo = -1/1, góra = 2, dół = 0.<br>
+                Strzałki w lewo i w prawo zmieniają odcień, strzałka w górę zatwierdza, a strzałka w dół przywraca środek suwaka.<br>
             </h1>
         </div>
          
@@ -61,315 +61,199 @@
 <script src="{% static 'js/paho-mqtt.min.js' %}"></script>
 <script src="{% static 'js/mqtt-joystick.js' %}"></script>
 <script>
-        function applyJoystickMove(direction) {
-            const picker = document.getElementById('picker');
-            if (!picker) return;
+    const warmupTrials = [
+        { min: 0, max: 120, start: 60, target: 90 },
+        { min: 180, max: 300, start: 240, target: 200 },
+        { min: 240, max: 360, start: 300, target: 340 },
+    ];
+    const huePool = [31, 40, 60, 80, 100, 120, 140, 160, 180, 200, 220, 240, 260, 280, 300, 320, 329, 310];
+    const trialRadius = 30;
+    const testIntroStage = warmupTrials.length;
+    const firstTrialStage = testIntroStage + 1;
+    const endStage = firstTrialStage + huePool.length + 1;
+    const picker = document.getElementById('picker');
+    const adjustableSquare = document.getElementById('sqr2');
+    const referenceSquare = document.getElementById('sqr1');
+    const intro = document.getElementById('intro');
+    const testArea = document.getElementById('test');
+    const title = document.getElementById('title');
+    const nextButton = document.getElementById('dal');
+    const errors = [];
+    const errorsByColor = [[], [], []];
 
-            const currentValue = Number(picker.value || 50);
-            const step = 5;
-            const nextValue = Math.min(90, Math.max(10, currentValue + (direction * step)));
-            picker.value = String(nextValue);
-            Match();
+    let stage = 0;
+    let referenceHue;
+    let paused = false;
+    let timing = false;
+    let elapsedSeconds = 0;
+    let timeString = '00:00:00';
+
+    function Setup() {
+        for (let index = huePool.length - 1; index > 0; index--) {
+            const other = Math.floor(Math.random() * (index + 1));
+            [huePool[index], huePool[other]] = [huePool[other], huePool[index]];
         }
-
-        function resetJoystickToCenter() {
-            const picker = document.getElementById('picker');
-            if (!picker) return;
-            picker.value = '50';
-            Match();
-        }
-
-        function initMqttJoystick() {
-            window.__mqttJoystick = window.MQTTJoystick?.init({}, (value, { source }) => {
-                if (paused || stage > 23 || (stage === 23 && source !== 'keyboard')) return;
-
-                if (value === 2) {
-                    document.getElementById('dal').click();
-                    return;
-                }
-                if (document.getElementById('test').style.display !== 'inline' ||
-                    document.getElementById('picker').disabled) return;
-
-                if (value === 0) resetJoystickToCenter();
-                else applyJoystickMove(value);
-            });
-
-            window.mqttJoystickDebug = {
-                left: () => window.MQTTJoystick?.send(-1),
-                right: () => window.MQTTJoystick?.send(1),
-                center: () => window.MQTTJoystick?.send(0),
-                next: () => window.MQTTJoystick?.send(2),
-            };
-        }
-
-        let L = 50;
-        let stage = 0;
-        let R = 0;
-        let Wyn = 0;
-        let Karta = [];
-        let WynR = [];
-        let WynG = [];
-        let WynB = [];
-        let Pula = [0,0,0,0,0,0,120,120,120,120,120,120,240,240,240,240,240,240];
-        let pulaJasnosci = [];
-        let P = 0;
-        let Sec = 0;
-        let c = false;
-        let paused = false;
-        let timeString = '00:00:00';
-    function Setup(){
-        Losu(Pula);
-        pulaJasnosci = losujJasnosci(Pula.length);
         initMqttJoystick();
     }
-    function Match() {
-        L = document.getElementById("picker").value;
-        switch (stage) {
-        case 1: 
-        document.getElementById("sqr2").style.backgroundColor = `hsl(0,100%,${L}%)`;
-        document.getElementById("t1").textContent = `${L}`;
-        document.getElementById("t2").textContent = `${R}`;
-        break;
-        case 2: 
-        document.getElementById("sqr2").style.backgroundColor = `hsl(120,100%,${L}%)`;
-        document.getElementById("t1").textContent = `${L}`;
-        document.getElementById("t2").textContent = `${R}`;
-        break;
-        case 3: 
-        document.getElementById("sqr2").style.backgroundColor = `hsl(240,100%,${L}%)`;
-        document.getElementById("t1").textContent = `${L}`;
-        document.getElementById("t2").textContent = `${R}`;
-        break;
-        default: 
-        document.getElementById("sqr2").style.backgroundColor = `hsl(${Pula[P]},100%,${L}%)`;
-        document.getElementById("t1").textContent = `${L}`;
-        document.getElementById("t2").textContent = `${R}`;
-        break;
-        }
-        
-    }
-    function Change() {
-        if (paused || stage > 23) return;
 
-        switch (stage) {
-            case 0:
-                L = 50;
-                R = 80;
-                document.getElementById("picker").value = 50;
-                document.getElementById("intro").style.display = "none";
-                document.getElementById("test").style.display = "inline";
-                document.getElementById("dal").textContent = "DALEJ";
-                document.getElementById("title").innerHTML = `Dopasuj kolor prawego kwadratu do koloru kwadratu po lewej.<br> Naciśnij DALEJ, gdy skończysz.`;
-                document.getElementById("sqr1").style.backgroundColor = `hsl(0,100%,80%)`;
-                document.getElementById("sqr2").style.backgroundColor = `hsl(0,100%,50%)`;
-                document.getElementById("t1").textContent = `${L}`;
-                document.getElementById("t2").textContent = `${R}`;
-                stage++;
-            break;
-             case 1:
-                L = 50;
-                R = 20;
-                document.getElementById("picker").value = 50;
-                document.getElementById("intro").style.display = "none";
-                document.getElementById("test").style.display = "inline";
-                document.getElementById("dal").textContent = "DALEJ";
-                document.getElementById("sqr1").style.backgroundColor = `hsl(120,100%,20%)`;
-                document.getElementById("sqr2").style.backgroundColor = `hsl(120,100%,50%)`;
-                document.getElementById("t1").textContent = `${L}`;
-                document.getElementById("t2").textContent = `${R}`;
-                stage++;
-            break;
-             case 2:
-                L = 50;
-                R = 50;
-                document.getElementById("picker").value = 50;
-                document.getElementById("intro").style.display = "none";
-                document.getElementById("test").style.display = "inline";
-                document.getElementById("dal").textContent = "DALEJ";
-                document.getElementById("sqr1").style.backgroundColor = `hsl(240,100%,50%)`;
-                document.getElementById("sqr2").style.backgroundColor = `hsl(240,100%,50%)`;
-                document.getElementById("t1").textContent = `${L}`;
-                document.getElementById("t2").textContent = `${R}`;
-                stage++;
-            break;
-            case 3:
-                document.getElementById("intro").style.display = "inline";
-                document.getElementById("intro").innerHTML = "Teraz zacznie się test.<br>Zobaczysz 18 par kwadratów w różnych kolorach.<br>W każdej parze dopasuj kolor prawego kwadratu do koloru kwadratu po lewej.<br>Naciśnij DALEJ, aby rozpocząć."
-                document.getElementById("test").style.display = "none";
-                stage++;
-            break;
-            case 4:
-                L = 50;
-                R = pulaJasnosci[P];
-                document.getElementById("picker").value = 50;
-                document.getElementById("intro").style.display = "none";
-                document.getElementById("test").style.display = "inline";
-                document.getElementById("title").style.display = "none";
-                document.getElementById("sqr1").style.backgroundColor = `hsl(${Pula[P]},100%,${R}%)`;
-                document.getElementById("sqr2").style.backgroundColor = `hsl(${Pula[P]},100%,50%)`;
-                document.getElementById("t1").textContent = `${L}`;
-                document.getElementById("t2").textContent = `${R}`;
-                stage++;
-                c = true;
-            break;
-            default:
-                c = true;
-                Wyn = L - R;
-                Karta[P] = Wyn;
-                Wyniki();
-                P++;
-                R = pulaJasnosci[P];
-                L = 50;
-                document.getElementById("picker").value = L;
-                document.getElementById("sqr1").style.backgroundColor = `hsl(${Pula[P]},100%,${R}%)`;
-                document.getElementById("sqr2").style.backgroundColor = `hsl(${Pula[P]},100%,50%)`;
-                //document.getElementById("title").textContent = `${Pula[P]}`;
-                stage++;
-            break;
-            case 22:
-                Wyn = L - R;
-                Karta[P] = Wyn;
-                Wyniki();
-                document.getElementById("intro").style.display = "inline";
-                document.getElementById("intro").innerHTML = `KONIEC TESTU`
-                document.getElementById("test").style.display = "none";
-                document.getElementById("dal").textContent = "END";
-                c = false;
-                /*window.sessionStorage.setItem(`Karta`, `${JSON.stringify(Karta)}`);
-                sessionStorage.setItem(`WynR`, `${JSON.stringify(WynR)}`);
-                sessionStorage.setItem(`WynG`, `${JSON.stringify(WynG)}`);
-                sessionStorage.setItem(`WynB`, `${JSON.stringify(WynB)}`);
-                sessionStorage.setItem(`Sec`, `${Sec}`);*/
-                console.log(Karta.length)
-                console.log(Karta)
-                stage++
-            break;
-            case 23:
-                stage++;
-                window.sessionStorage.setItem(`Karta`, `${JSON.stringify(Karta)}`);
-                sessionStorage.setItem(`WynR`, `${JSON.stringify(WynR)}`);
-                sessionStorage.setItem(`WynG`, `${JSON.stringify(WynG)}`);
-                sessionStorage.setItem(`WynB`, `${JSON.stringify(WynB)}`);
-                sessionStorage.setItem(`Sec`, `${timeString}`);                // Zapisz wyniki do sessionStorage dla zapisu
-                var wyniki = {
-                    czas: timeString,
-                    wynik_r: Average(WynR),
-                    wynik_g: Average(WynG),
-                    wynik_b: Average(WynB),
-                    wynik_ogolny: (Average(WynR) + Average(WynG) + Average(WynB)) / 3
-                };
-                sessionStorage.setItem('wyniki', JSON.stringify(wyniki));
-                window.location.href = '{% url "info" %}';
-                break;
-        }
-    
-        
+    function initMqttJoystick() {
+        const onControl = command => {
+            if (paused) resumeTest();
+            else if (stage > 0 && stage < endStage) {
+                if (command === 'STOP') stopTest();
+                else Powrot();
+            }
+        };
+        window.__mqttJoystick = window.MQTTJoystick?.init({ onControl }, (value, { source }) => {
+            if (paused || stage > endStage || (stage === endStage && source !== 'keyboard')) return;
+
+            if (value === 2) {
+                nextButton.click();
+                return;
+            }
+            if (testArea.style.display !== 'inline' || picker.disabled) return;
+
+            const min = Number(picker.min);
+            const max = Number(picker.max);
+            const nextHue = value === 0
+                ? (min + max) / 2
+                : Number(picker.value) + value * Number(picker.step);
+            picker.value = String(Math.max(min, Math.min(max, nextHue)));
+            Match();
+        });
+
+        window.mqttJoystickDebug = {
+            left: () => window.MQTTJoystick?.send(-1),
+            right: () => window.MQTTJoystick?.send(1),
+            center: () => window.MQTTJoystick?.send(0),
+            next: () => window.MQTTJoystick?.send(2),
+        };
     }
-    var dateeee = new Date(0);
+
+    function hueColor(hue) {
+        return `hsl(${hue},100%,50%)`;
+    }
+
+    function Match() {
+        adjustableSquare.style.backgroundColor = hueColor(picker.value);
+        document.getElementById('t1').textContent = picker.value;
+    }
+
+    function showPair({ min, max, start, target }) {
+        picker.min = String(min);
+        picker.max = String(max);
+        picker.value = String(start);
+        referenceHue = target;
+        referenceSquare.style.backgroundColor = hueColor(referenceHue);
+        document.getElementById('t2').textContent = String(referenceHue);
+        Match();
+        intro.style.display = 'none';
+        testArea.style.display = 'inline';
+    }
+
+    function showTrial(centerHue) {
+        const magnitude = Math.ceil(Math.random() * 17 + 12);
+        const offset = magnitude * (Math.round(Math.random()) ? 1 : -1);
+        showPair({
+            min: centerHue - trialRadius,
+            max: centerHue + trialRadius,
+            start: centerHue,
+            target: centerHue + offset,
+        });
+    }
+
+    function recordTrial(centerHue) {
+        const error = Number(picker.value) - referenceHue;
+        errors.push(error);
+        // Nearest HSL primary to the center hue, with six trials per group.
+        const colorGroup = Math.floor((centerHue + 60) / 120) % errorsByColor.length;
+        errorsByColor[colorGroup].push(error);
+    }
+
+    function Change() {
+        if (paused || stage > endStage) return;
+
+        if (stage < testIntroStage) {
+            showPair(warmupTrials[stage]);
+            nextButton.textContent = 'DALEJ';
+            title.innerHTML = 'Dopasuj kolor lewego kwadratu do koloru kwadratu po prawej.<br>Naciśnij DALEJ, gdy skończysz.';
+        } else if (stage === testIntroStage) {
+            intro.style.display = 'inline';
+            intro.innerHTML = 'Teraz zacznie się test.<br>Zobaczysz 18 par kwadratów w różnych kolorach.<br>W każdej parze dopasuj kolor lewego kwadratu do koloru kwadratu po prawej.<br>Naciśnij DALEJ, aby rozpocząć.';
+            testArea.style.display = 'none';
+        } else if (stage === endStage) {
+            stage++;
+            saveResults();
+            return;
+        } else {
+            const trialIndex = stage - firstTrialStage;
+            if (trialIndex > 0) recordTrial(huePool[trialIndex - 1]);
+
+            if (trialIndex === huePool.length) {
+                timing = false;
+                intro.style.display = 'inline';
+                intro.textContent = 'KONIEC TESTU';
+                testArea.style.display = 'none';
+                nextButton.textContent = 'END';
+            } else {
+                title.style.display = 'none';
+                showTrial(huePool[trialIndex]);
+                timing = true;
+            }
+        }
+        stage++;
+    }
+
+    function saveResults() {
+        const averages = errorsByColor.map(group => group.reduce((sum, error) => sum + error, 0) / group.length);
+        const [wynikR, wynikG, wynikB] = averages;
+        window.sessionStorage.setItem('Karta', JSON.stringify(errors));
+        window.sessionStorage.setItem('WynR', JSON.stringify(errorsByColor[0]));
+        window.sessionStorage.setItem('WynG', JSON.stringify(errorsByColor[1]));
+        window.sessionStorage.setItem('WynB', JSON.stringify(errorsByColor[2]));
+        window.sessionStorage.setItem('Sec', timeString);
+        sessionStorage.setItem('wyniki', JSON.stringify({
+            czas: timeString,
+            wynik_r: wynikR,
+            wynik_g: wynikG,
+            wynik_b: wynikB,
+            wynik_ogolny: (wynikR + wynikG + wynikB) / averages.length,
+        }));
+        window.location.href = '{% url "info" %}';
+    }
 
     function Czas() {
-        if (c==true && !paused) {Sec++;}
-        dateeee.setSeconds(Sec);
-        timeString = dateeee.toISOString().substring(11, 19);
-        const timerEl = document.getElementById("timer");
-        if (timerEl) {
-            timerEl.textContent = timeString;
-        }
+        if (timing && !paused) elapsedSeconds++;
+        timeString = new Date(elapsedSeconds * 1000).toISOString().slice(11, 19);
+        document.getElementById('timer').textContent = timeString;
     }
-    const Zegarek = setInterval(Czas, 1000)
-    
-    function Average(array) {
-        if (!array || array.length === 0) {
-            return 0;
-        }
-        let sum = 0;
-        for (let i = 0; i < array.length; i++) {
-            sum += Number(array[i]) || 0;
-        }
-        return sum / array.length;
-    }
-
-    function losujJasnosci(liczbaProb) {
-        const pasma = [[20, 39], [40, 59], [60, 80]];
-        const kolejnoscPasm = [];
-        // Losuj po jednej jasności z każdego pasma w każdej trójce prób.
-        while (kolejnoscPasm.length < liczbaProb) {
-            kolejnoscPasm.push(...Losu([...pasma]));
-        }
-
-        const jasnosci = [];
-        for (const [minimum, maksimum] of kolejnoscPasm.slice(0, liczbaProb)) {
-            const poprzednia = jasnosci.at(-1);
-            const mozliwe = Array.from({ length: maksimum - minimum + 1 }, (_, index) => minimum + index)
-                .filter(jasnosc => jasnosc !== 50 && (poprzednia === undefined || Math.abs(jasnosc - poprzednia) >= 8));
-            jasnosci.push(mozliwe[Random(0, mozliwe.length - 1)]);
-        }
-        return jasnosci;
-    }
-
-    function Random(min, max) {
-        return Math.floor(Math.random() * (max - min + 1) ) + min;
-    } 
-    function Losu(array) {
-    var i = array.length,
-        j = 0,
-        temp;
-
-    while (i--) {
-
-        j = Math.floor(Math.random() * (i+1));
-
-        temp = array[i];
-        array[i] = array[j];
-        array[j] = temp;
-
-    }
-
-    return array;
-}
+    setInterval(Czas, 1000);
 
     function Powrot() {
-        if (confirm("Czy na pewno chcesz zakończyć test?")) {
+        if (confirm('Czy na pewno chcesz zakończyć test?')) {
             window.location.href = '{% url "info" %}';
         }
     }
-    function Wyniki() {
-        switch (Pula[P]) {
-            case 0:
-                WynR.push(Wyn);
-                break;
-            case 120:
-                WynG.push(Wyn);
-                break;
-            case 240:
-                WynB.push(Wyn);
-                break;
-        }
-    }
+
     function stopTest() {
         paused = true;
-        document.getElementById("pauseOverlay").style.display = "flex";
-        document.getElementById("paz").style.display = "none";
-        document.getElementById("wznów_btn").style.display = "none";
+        picker.disabled = true;
+        document.getElementById('pauseOverlay').style.display = 'flex';
+        document.getElementById('paz').style.display = 'none';
+        document.getElementById('wznów_btn').style.display = 'none';
     }
+
     function resumeTest() {
         paused = false;
-        document.getElementById("pauseOverlay").style.display = "none";
-        document.getElementById("paz").style.display = "inline";
-        document.getElementById("wznów_btn").style.display = "none";
+        picker.disabled = false;
+        document.getElementById('pauseOverlay').style.display = 'none';
+        document.getElementById('paz').style.display = 'inline';
+        document.getElementById('wznów_btn').style.display = 'none';
     }
 
     function wznówTest() {
         resumeTest();
     }
-
-    function getCookie(name) {
-        const value = `; ${document.cookie}`;
-        const parts = value.split(`; ${name}=`);
-        if (parts.length === 2) return parts.pop().split(';').shift();
-        return null;
-    }
-
 </script>
 
 </html>

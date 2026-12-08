@@ -1,6 +1,6 @@
 (function () {
     const DIRECTIONS = { left: -1, right: 1, up: 0, zatwierdz: 2 };
-    const CONTROL_MESSAGES = { START: 'START', STOP: 'STOP', stop: 'stop' };
+    const CONTROL_MESSAGES = { START: 'START', STOP: 'STOP', stop: 'STOP' };
     const VALUES = [-1, 0, 1, 2];
     const KEYBOARD = {
         arrowleft: -1, a: -1, arrowright: 1, d: 1,
@@ -121,7 +121,11 @@
             if (decoded.type === 'battery') battery = decoded.value;
             renderStatus();
             if (decoded.type === 'control') {
-                console.debug('MQTT: odebrano polecenie diagnostyczne', decoded.value);
+                if (!message.duplicate && activeTab() &&
+                    (decoded.value === 'START' || decoded.value === 'STOP')) {
+                    settings.onControl?.(decoded.value);
+                }
+                console.debug('MQTT: odebrano polecenie', decoded.value);
                 return;
             }
             if (decoded.type !== 'joystick') return;
